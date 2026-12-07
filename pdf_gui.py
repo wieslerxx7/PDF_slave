@@ -6,6 +6,7 @@ PDF工具图形用户界面
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import os
+import queue
 import threading
 from pathlib import Path
 
@@ -44,6 +45,11 @@ class PDFToolGUI:
         self.status_var.set("就绪")
         self.status_bar = tk.Label(root, textvariable=self.status_var, relief=tk.SUNKEN, anchor=tk.W)
         self.status_bar.pack(side=tk.BOTTOM, fill=tk.X)
+
+        self.results = queue.Queue()
+        self.busy = False
+        self._poll_id = self.root.after(100, self._poll_results)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
     
     def create_merge_tab(self):
         """创建合并选项卡"""
@@ -298,122 +304,117 @@ class PDFToolGUI:
     
     def execute_merge(self):
         """执行合并操作"""
-        def run_merge():
-            try:
-                # 收集输入文件路径
-                input_files = []
-                for entry in self.file_entries:
-                    file_path = entry.get().strip()
-                    if file_path and os.path.exists(file_path):
-                        input_files.append(file_path)
-                
-                if not input_files:
-                    self.update_info("请至少选择一个PDF文件")
-                    return
-                
-                output_file = self.output_entry.get().strip()
-                if not output_file:
-                    self.update_info("请输入输出文件路径")
-                    return
-                
-                # 执行合并
-                self.update_info(f"正在合并 {len(input_files)} 个文件...")
-                
-                if merge_pdfs(input_files, output_file):
-                    self.update_info(f"PDF合并成功！输出文件: {output_file}")
-                    messagebox.showinfo("成功", f"PDF合并成功！\n输出文件: {output_file}")
-                else:
-                    self.update_info("PDF合并失败！")
-                    messagebox.showerror("错误", "PDF合并失败！")
-                    
-            except Exception as e:
-                self.update_info(f"合并过程中出错: {str(e)}")
-                messagebox.showerror("错误", f"合并过程中出错: {str(e)}")
-        
-        # 在新线程中运行，避免GUI冻结
-        thread = threading.Thread(target=run_merge)
-        thread.daemon = True
-        thread.start()
+        input_files = [entry.get().strip() for entry in self.file_entries if entry.get().strip()]
+        if not input_files or not all(os.path.exists(path) for path in input_files):
+            self.update_info("请至少选择一个有效的PDF文件")
+            return
+
+        output_file = self.output_entry.get().strip()
+        if not output_file:
+            self.update_info("请输入输出文件路径")
+            return
+
+        self._start_work(
+            self.merge_execute_btn,
+            f"正在合并 {len(input_files)} 个文件...",
+            lambda: merge_pdfs(input_files, output_file, raise_errors=True),
+            lambda result: f"PDF合并成功！输出文件: {output_file}"
+        )
     
     def execute_split(self):
         """执行拆分操作"""
-        def run_split():
-            try:
-                input_file = self.split_input_entry.get().strip()
-                if not input_file or not os.path.exists(input_file):
-                    self.update_info("请选择有效的输入文件")
-                    return
-                
-                output_dir = self.split_output_entry.get().strip()
-                if not output_dir:
-                    self.update_info("请输入输出目录")
-                    return
-                
-                page_count = int(self.page_count_var.get())
-                
-                self.update_info(f"正在拆分PDF文件...")
-                
-                # 执行拆分
-                result = split_pdf(input_file, output_dir, page_count)
-                
-                if result:
-                    self.update_info(f"PDF拆分成功！输出文件数量: {len(result)}")
-                    messagebox.showinfo("成功", f"PDF拆分成功！\n输出文件数量: {len(result)}")
-                else:
-                    self.update_info("PDF拆分失败！")
-                    messagebox.showerror("错误", "PDF拆分失败！")
-                    
-            except Exception as e:
-                self.update_info(f"拆分过程中出错: {str(e)}")
-                messagebox.showerror("错误", f"拆分过程中出错: {str(e)}")
-        
-        # 在新线程中运行，避免GUI冻结
-        thread = threading.Thread(target=run_split)
-        thread.daemon = True
-        thread.start()
+        input_file = self.split_input_entry.get().strip()
+        if not input_file or not os.path.exists(input_file):
+            self.update_info("请选择有效的输入文件")
+            return
+
+        output_dir = self.split_output_entry.get().strip()
+        if not output_dir:
+            self.update_info("请输入输出目录")
+            return
+
+        try:
+            page_count = int(self.page_count_var.get())
+            if page_count < 1:
+                raise ValueError("每文件页数必须大于 0")
+        except ValueError as error:
+            self.update_info(f"拆分设置无效: {error}")
+            return
+
+        self._start_work(
+            self.split_execute_btn,
+            "正在拆分PDF文件...",
+            lambda: split_pdf(input_file, output_dir, page_count, raise_errors=True),
+            lambda result: f"PDF拆分成功！输出文件数量: {len(result)}"
+        )
     
     def execute_convert(self):
         """执行转换操作"""
-        def run_convert():
+        input_file = self.convert_input_entry.get().strip()
+        if not input_file or not os.path.exists(input_file):
+            self.update_info("请选择有效的输入文件")
+            return
+
+        output_path = self.convert_output_entry.get().strip()
+        if not output_path:
+            self.update_info("请输入输出路径")
+            return
+
+        convert_type = self.convert_type_var.get()
+        if convert_type == "word":
+            task = lambda: pdf_to_word(input_file, output_path, raise_errors=True)
+        elif convert_type == "text":
+            task = lambda: pdf_to_text(input_file, output_path, raise_errors=True)
+        else:
+            task = lambda: pdf_to_images(input_file, output_path, raise_errors=True)
+
+        self._start_work(
+            self.convert_execute_btn,
+            "正在转换PDF文件...",
+            task,
+            lambda result: f"PDF转换成功！输出文件: {output_path}"
+        )
+
+    def _start_work(self, button, status, task, success_message):
+        if self.busy:
+            self.update_info("请等待当前操作完成")
+            return
+
+        self.busy = True
+        button.config(state=tk.DISABLED)
+        self.update_info(status)
+
+        def run():
             try:
-                input_file = self.convert_input_entry.get().strip()
-                if not input_file or not os.path.exists(input_file):
-                    self.update_info("请选择有效的输入文件")
-                    return
-                
-                output_path = self.convert_output_entry.get().strip()
-                if not output_path:
-                    self.update_info("请输入输出路径")
-                    return
-                
-                convert_type = self.convert_type_var.get()
-                
-                self.update_info(f"正在转换PDF文件...")
-                
-                # 执行转换
-                result = False
-                if convert_type == "word":
-                    result = pdf_to_word(input_file, output_path)
-                elif convert_type == "text":
-                    result = pdf_to_text(input_file, output_path)
-                else:  # images
-                    result = pdf_to_images(input_file, output_path)
-                
-                if result:
-                    self.update_info(f"PDF转换成功！输出文件: {output_path}")
-                    messagebox.showinfo("成功", f"PDF转换成功！\n输出文件: {output_path}")
+                result = task()
+                if not result:
+                    raise RuntimeError("没有生成输出，请检查输入文件")
+                self.results.put((button, True, success_message(result)))
+            except Exception as error:
+                self.results.put((button, False, f"操作失败: {error}"))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _poll_results(self):
+        try:
+            while True:
+                button, success, message = self.results.get_nowait()
+                button.config(state=tk.NORMAL)
+                self.busy = False
+                self.update_info(message)
+                if success:
+                    messagebox.showinfo("成功", message)
                 else:
-                    self.update_info("PDF转换失败！")
-                    messagebox.showerror("错误", "PDF转换失败！")
-                    
-            except Exception as e:
-                self.update_info(f"转换过程中出错: {str(e)}")
-                messagebox.showerror("错误", f"转换过程中出错: {str(e)}")
-        
-        # 在新线程中运行，避免GUI冻结
-        thread = threading.Thread(target=run_convert)
-        thread.daemon = True
-        thread.start()
+                    messagebox.showerror("错误", message)
+        except queue.Empty:
+            pass
+        self._poll_id = self.root.after(100, self._poll_results)
+
+    def _on_close(self):
+        if self.busy and not messagebox.askyesno("确认退出", "当前操作仍在进行，关闭窗口可能导致输出不完整。确定退出吗？"):
+            return
+        self.root.after_cancel(self._poll_id)
+        self.root.destroy()
     
     def get_pdf_info(self):
         """获取PDF信息"""
@@ -423,7 +424,7 @@ class PDFToolGUI:
                 self.update_info("请选择有效的输入文件")
                 return
             
-            info = get_pdf_info(input_file)
+            info = get_pdf_info(input_file, raise_errors=True)
             if info:
                 self.info_text.delete(1.0, tk.END)
                 self.info_text.insert(tk.END, "PDF文件信息:\n")

@@ -2,16 +2,15 @@
 PDF转换功能模块
 """
 import os
-from pathlib import Path
 try:
-    from pdf2image import convert_from_path
+    import pypdfium2 as pdfium
     import docx
     from PyPDF2 import PdfReader
 except ImportError as e:
     print(f"缺少必要的依赖库: {str(e)}")
-    print("请运行: pip install pdf2image python-docx PyPDF2")
+    print("请运行: python -m pip install -r requirements.txt")
 
-def pdf_to_images(input_path, output_dir, dpi=200, fmt='png'):
+def pdf_to_images(input_path, output_dir, dpi=200, fmt='png', *, raise_errors=False):
     """
     将PDF转换为图片
     
@@ -28,33 +27,36 @@ def pdf_to_images(input_path, output_dir, dpi=200, fmt='png'):
         # 确保输出目录存在
         os.makedirs(output_dir, exist_ok=True)
         
-        # 转换PDF为图片
-        images = convert_from_path(
-            input_path, 
-            dpi=dpi, 
-            output_folder=output_dir,
-            fmt=fmt,
-            output_file=f"page",
-            first_page=1,
-            last_page=None
-        )
-        
-        # 保存图片文件
         output_files = []
-        for i, image in enumerate(images):
-            filename = f"page_{i+1:03d}.{fmt}"
-            output_path = os.path.join(output_dir, filename)
-            image.save(output_path, fmt.upper())
-            output_files.append(output_path)
+        with pdfium.PdfDocument(input_path) as document:
+            for page_number in range(len(document)):
+                page = document[page_number]
+                try:
+                    bitmap = page.render(scale=dpi / 72)
+                    try:
+                        filename = f"page_{page_number+1:03d}.{fmt}"
+                        output_path = os.path.join(output_dir, filename)
+                        image = bitmap.to_pil()
+                        try:
+                            image.save(output_path, fmt.upper())
+                        finally:
+                            image.close()
+                    finally:
+                        bitmap.close()
+                finally:
+                    page.close()
+                output_files.append(output_path)
         
         return output_files
         
     except Exception as e:
+        if raise_errors:
+            raise
         print(f"转换PDF为图片时出错: {str(e)}")
         return []
 
 
-def pdf_to_word(input_path, output_path):
+def pdf_to_word(input_path, output_path, *, raise_errors=False):
     """
     将PDF转换为Word文档
     
@@ -82,11 +84,13 @@ def pdf_to_word(input_path, output_path):
         return True
         
     except Exception as e:
+        if raise_errors:
+            raise
         print(f"转换PDF为Word时出错: {str(e)}")
         return False
 
 
-def pdf_to_text(input_path, output_path):
+def pdf_to_text(input_path, output_path, *, raise_errors=False):
     """
     将PDF转换为纯文本
     
@@ -112,5 +116,7 @@ def pdf_to_text(input_path, output_path):
         return True
         
     except Exception as e:
+        if raise_errors:
+            raise
         print(f"转换PDF为文本时出错: {str(e)}")
         return False

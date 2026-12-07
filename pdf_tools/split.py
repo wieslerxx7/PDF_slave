@@ -5,7 +5,7 @@ import os
 from PyPDF2 import PdfReader, PdfWriter
 
 
-def split_pdf(input_path, output_dir, pages_per_file=1):
+def split_pdf(input_path, output_dir, pages_per_file=1, *, raise_errors=False):
     """
     拆分PDF文件
     
@@ -47,6 +47,8 @@ def split_pdf(input_path, output_dir, pages_per_file=1):
         return output_files
         
     except Exception as e:
+        if raise_errors:
+            raise
         print(f"拆分PDF时出错: {str(e)}")
         return []
 

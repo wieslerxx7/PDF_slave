@@ -6,7 +6,7 @@ from PyPDF2 import PdfReader
 from pathlib import Path
 
 
-def get_pdf_info(input_path):
+def get_pdf_info(input_path, *, raise_errors=False):
     """
     获取PDF文件信息
     
@@ -31,6 +31,8 @@ def get_pdf_info(input_path):
         }
         return info
     except Exception as e:
+        if raise_errors:
+            raise
         print(f"获取PDF信息时出错: {str(e)}")
         return {}
 

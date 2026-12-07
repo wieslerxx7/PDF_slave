@@ -6,7 +6,7 @@ from PyPDF2 import PdfMerger
 from pathlib import Path
 
 
-def merge_pdfs(input_paths, output_path):
+def merge_pdfs(input_paths, output_path, *, raise_errors=False):
     """
     合并多个PDF文件
     
@@ -35,6 +35,8 @@ def merge_pdfs(input_paths, output_path):
         return True
         
     except Exception as e:
+        if raise_errors:
+            raise
         print(f"合并PDF时出错: {str(e)}")
         return False
 
